@@ -13,17 +13,23 @@ Every 15 minutes, a GitHub Action reads the current posted wait and open/closed 
 - **Universal Orlando:** Universal Studios Florida, Islands of Adventure, Epic Universe
 - **Universal Studios Hollywood**
 
-Rows are added to `data/YYYY-MM.csv`, one file per month.
+Files:
+
+| File | What's in it |
+|---|---|
+| `data/daily/YYYY-MM-DD.csv` | One row per ride per snapshot (UTC date). Snapshots are skipped for a park when none of its rides are open, so overnight hours don't fill the files. |
+| `data/rides.csv` | Lookup table from `ride_id` to park, land and ride name |
+| `data/summary.json` | Small summary rebuilt every run; the website's Live tracker page reads it |
+
+Columns in the daily files:
 
 | Column | Meaning |
 |---|---|
 | `collected_utc` | When this snapshot was taken (UTC) |
-| `park_id`, `park` | Queue-Times park ID and name |
-| `land` | Area of the park |
-| `ride_id`, `ride` | Queue-Times ride ID and name |
-| `is_open` | Whether the ride was operating |
+| `park_id` | Queue-Times park ID |
+| `ride_id` | Queue-Times ride ID (look up the name in `rides.csv`) |
+| `is_open` | 1 if the ride was operating, 0 if not |
 | `wait_minutes` | Posted standby wait in minutes |
-| `last_updated_utc` | When Queue-Times last updated that ride |
 
 Times are UTC: subtract 5 hours for Florida (4 in daylight time) and 8 for California (7 in daylight time).
 
@@ -40,7 +46,11 @@ Public wait-time datasets mostly end in 2020, before paid Lightning Lane and Epi
 ## Load it in R
 
 ```r
-files <- list.files("data", pattern = "\\.csv$", full.names = TRUE)
+files <- list.files("data/daily", pattern = "\\.csv$", full.names = TRUE)
 waits <- do.call(rbind, lapply(files, read.csv))
+rides <- read.csv("data/rides.csv")
+waits <- merge(waits, rides[, c("ride_id", "park", "ride")], by = "ride_id")
 waits$collected_utc <- as.POSIXct(waits$collected_utc, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 ```
+
+- `data/2026-12.csv` holds the first few hours of collection in an older, wider format, before the switch to daily files.
