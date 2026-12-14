@@ -82,7 +82,8 @@ def collect():
 
 def summarize(now):
     with open("data/rides.csv", encoding="utf-8") as f:
-        names = {int(r["ride_id"]): r["ride"] for r in csv.DictReader(f)}
+        info = {int(r["ride_id"]): r for r in csv.DictReader(f)}
+    names = {k: v["ride"] for k, v in info.items()}
     tzs = {pid: ZoneInfo(p[2]) for pid, p in PARKS.items()}
     # running totals
     snaps = defaultdict(set)                    # park -> snapshot times
@@ -90,7 +91,7 @@ def summarize(now):
     hour = defaultdict(lambda: [0, 0])          # (park, ride, local hour) -> [sum, n]
     day = defaultdict(lambda: [0, 0])           # (park, ride, local date) -> [sum, n]
     wkday = defaultdict(lambda: [0, 0])         # (park, ride, weekday) -> [sum, n]
-    latest = {}                                 # park -> (time, [(wait, ride)])
+    latest = {}                                 # park -> (time, {ride: wait now, or None if closed})
     for path in sorted(glob.glob("data/daily/*.csv")):
         with open(path, encoding="utf-8") as f:
             for r in csv.DictReader(f):
@@ -100,19 +101,19 @@ def summarize(now):
                 snaps[pid].add(t)
                 s = ride[(pid, rid)]
                 s[0] += 1
+                wv = int(float(r["wait_minutes"] or 0))
+                lt = latest.get(pid)
+                if lt is None or t > lt[0]:
+                    latest[pid] = lt = (t, {})
+                if lt[0] == t:
+                    lt[1][rid] = wv if r["is_open"] == "1" else None
                 if r["is_open"] != "1":
                     continue
-                wv = int(float(r["wait_minutes"] or 0))
                 s[1] += 1; s[2] += wv; s[3] += wv > CLIFF; s[4] = max(s[4], wv)
                 loc = datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(tzs[pid])
                 for store, key in ((hour, loc.hour), (day, loc.strftime("%Y-%m-%d")), (wkday, loc.weekday())):
                     store[(pid, rid, key)][0] += wv
                     store[(pid, rid, key)][1] += 1
-                lt = latest.get(pid)
-                if lt is None or t > lt[0]:
-                    latest[pid] = (t, [])
-                if latest[pid][0] == t and wv > 0:
-                    latest[pid][1].append((wv, rid))
     queue = {k for k, s in ride.items() if s[4] >= QUEUE_MIN}  # skip shows, walk-throughs, closed rides
 
     def mean(store, pid, key):
@@ -138,11 +139,14 @@ def summarize(now):
             "by_hour": {h: mean(hour, pid, h) for h in hours},
             "by_day": {d: mean(day, pid, d) for d in days},
             "by_weekday": {w: mean(wkday, pid, w) for w in range(7) if mean(wkday, pid, w) is not None},
-            "rides": [{"ride": names.get(r, str(r)), "avg": round(s[2] / s[1], 1), "max": s[4],
-                       "past_cliff": round(s[3] / s[1], 3), "uptime": round(s[1] / s[0], 3)}
+            "rides": [{"ride": names.get(r, str(r)), "land": info.get(r, {}).get("land", ""),
+                       "avg": round(s[2] / s[1], 1), "max": s[4],
+                       "past_cliff": round(s[3] / s[1], 3), "uptime": round(s[1] / s[0], 3),
+                       "now": latest[pid][1].get(r) if pid in latest else None,
+                       "by_hour": {h: round(v[0] / v[1]) for (p, rr, h), v in sorted(hour.items(), key=lambda x: x[0][2])
+                                   if p == pid and rr == r and v[1]}}
                       for r, s in top if s[1]],
-            "now": {"utc": latest[pid][0], "top": [{"ride": names.get(r, str(r)), "wait": w}
-                                                    for w, r in sorted(latest[pid][1], reverse=True)[:6]]} if pid in latest else None,
+            "now_utc": latest[pid][0] if pid in latest else None,
         })
     times = sorted(all_times)
     out = {"updated_utc": now, "first_utc": times[0] if times else None, "snapshots": len(times),
